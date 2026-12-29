@@ -18,6 +18,33 @@ export type Activity = z.infer<typeof activitySchema>;
 export const outcomeSchema = z.enum(["done", "failed", "stopped"]);
 export type Outcome = z.infer<typeof outcomeSchema>;
 
+export const stepSchema = z
+  .object({
+    title: z.string(),
+    /** "dropped" is one left out, or cut short with its workflow. */
+    state: z.enum(["done", "active", "next", "failed", "dropped"]),
+    /** Null when nobody said so: a step can be told as done at once. */
+    startedAt: z.number().nullable(),
+    endedAt: z.number().nullable(),
+    /** In a phase of a workflow: its agents launched so far. */
+    agents: z
+      .object({ done: z.number().int(), total: z.number().int() })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type Step = z.infer<typeof stepSchema>;
+
+/** What is done, under way and still to come, in order. */
+export const planSchema = z
+  .object({
+    steps: z.array(stepSchema).min(1),
+    /** Told in an earlier turn and not yet again in this one. */
+    isEarlier: z.boolean(),
+  })
+  .strict();
+export type Plan = z.infer<typeof planSchema>;
+
 export const agentSchema = z
   .object({
     id: z.string(),
@@ -32,6 +59,8 @@ export const agentSchema = z
     endedAt: z.number().nullable(),
     outcome: outcomeSchema.nullable(),
     activity: activitySchema.nullable(),
+    /** A workflow's phases, or the steps that an agent has set itself. */
+    plan: planSchema.nullable(),
     /** The first line of what it came back with. */
     report: z.string().nullable(),
   })
@@ -59,6 +88,8 @@ export const MAX_CHATS = 50;
 const chatSchema = z
   .object({
     lead: leadSchema,
+    /** The steps that the chat's own agent has set itself. */
+    plan: planSchema.nullable(),
     /** Longest at work first. */
     running: z.array(agentSchema).max(MAX_RUNNING),
     /** Agents only: a workflow is a script that waits for its own. */
@@ -71,7 +102,15 @@ const chatSchema = z
 export type Chat = z.infer<typeof chatSchema>;
 
 const glanceSchema = z
-  .object({ lead: leadSchema, runningCount: z.number().int().nonnegative() })
+  .object({
+    lead: leadSchema,
+    /** How many of its steps the chat has done in this turn. */
+    progress: z
+      .object({ done: z.number().int(), total: z.number().int() })
+      .strict()
+      .nullable(),
+    runningCount: z.number().int().nonnegative(),
+  })
   .strict();
 export type Glance = z.infer<typeof glanceSchema>;
 

@@ -4,12 +4,9 @@ import { rpcContract, type Account } from "../contract.js";
 import { Card, Note, ReadError } from "./Card.js";
 import { windowView, type WindowView } from "./format.js";
 import { useShade } from "./hooks.js";
+import { AMBER, GREEN, RED } from "./tones.js";
 
-const LEVEL = {
-  low: ["#1b7f53", "#5fcb98"],
-  mid: ["#a36500", "#f2bc4b"],
-  high: ["#c03631", "#f58a84"],
-} as const;
+const LEVEL = { low: GREEN, mid: AMBER, high: RED };
 
 const REFRESH_MS = 60_000;
 

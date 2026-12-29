@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Activity, Agent, Lead } from "../contract.js";
+import type { Activity, Agent, Lead, Step } from "../contract.js";
 import {
   agentView,
   chatState,
   isAtWork,
   leadView,
+  planView,
   roster,
 } from "../src/view.js";
 
@@ -34,6 +35,7 @@ const agent = (over: Partial<Agent> = {}): Agent => ({
   endedAt: null,
   outcome: null,
   activity: tool(NOW - SEC),
+  plan: null,
   report: null,
   ...over,
 });
@@ -174,5 +176,93 @@ describe("roster", () => {
   it("keeps it while the chat has something in the background", () => {
     const { present } = roster([agent()], [], chatState("idle", false, 1), NOW);
     expect(present).toHaveLength(1);
+  });
+});
+
+describe("planView", () => {
+  const step = (title: string, state: Step["state"], over: Partial<Step> = {}): Step => ({
+    title,
+    state,
+    startedAt: null,
+    endedAt: null,
+    agents: null,
+    ...over,
+  });
+  const view = (steps: Step[], isRunning = true, isEarlier = false) =>
+    planView({ steps, isEarlier }, isRunning, NOW);
+
+  it("tells how each step is and how long it took or takes", () => {
+    const { done, rows } = view([
+      step("Read", "done", { startedAt: NOW - 90 * SEC, endedAt: NOW - 60 * SEC }),
+      step("Look", "done", { endedAt: NOW - 60 * SEC }),
+      step("Write", "active", { startedAt: NOW - 60 * SEC }),
+      step("Test", "next"),
+      step("Lint", "failed", { startedAt: NOW - 9 * SEC, endedAt: NOW - 5 * SEC }),
+      step("Ship", "dropped"),
+    ]);
+    expect(done).toBe(2);
+    expect(rows.map(({ title, label, clock }) => [title, label, clock])).toEqual([
+      ["Read", "Done", "0:30"],
+      ["Look", "Done", null],
+      ["Write", "Under way", "1:00"],
+      ["Test", "Still to come", null],
+      ["Lint", "Failed", "0:04"],
+      ["Ship", "Left out", null],
+    ]);
+  });
+
+  it("counts a phase's agents, where there are several", () => {
+    const crew = (done: number, total: number) => ({ agents: { done, total } });
+    const { rows } = view([
+      step("Scan", "done", crew(1, 1)),
+      step("Review", "done", crew(3, 3)),
+      step("Check", "active", crew(1, 4)),
+      step("Fix", "active", crew(0, 1)),
+      step("Report", "next", crew(0, 0)),
+    ]);
+    expect(rows.map(({ note }) => note)).toEqual([
+      null,
+      "3 agents",
+      "1 of 4 agents done",
+      null,
+      null,
+    ]);
+    // Out of reach, a phase half done is still half done.
+    const lost = planView({ steps: [step("Check", "active", { startedAt: 1, ...crew(3, 14) })], isEarlier: false }, true, null);
+    expect(lost.rows).toMatchObject([
+      { label: "Under way", note: "3 of 14 agents done", clock: null },
+    ]);
+  });
+
+  it("does not say that a step goes on when nobody is at it", () => {
+    const steps = [step("Write", "active", { startedAt: NOW - 60 * SEC })];
+    const open = { label: "Still to come", clock: null };
+    expect(view(steps, false).rows).toMatchObject([open]);
+    expect(view(steps, true, true).rows).toMatchObject([open]);
+  });
+
+  const many = (...states: Step["state"][]) =>
+    states.map((state, i) => step(String(i + 1), state));
+  const folded = (steps: Step[], isRunning?: boolean) =>
+    view(steps, isRunning).folded.map(({ title }) => title).join(" ");
+
+  it("folds a long list around the step under way", () => {
+    const six = many("done", "done", "done", "done", "active", "next");
+    expect(folded(six)).toBe("1 2 3 4 5 6");
+    const nine = (at: number) =>
+      many(...Array.from({ length: 9 }, (_, i) => (i < at ? "done" : i === at ? "active" : "next")));
+    expect(folded(nine(0))).toBe("1 2 3 4 5 6");
+    expect(folded(nine(2))).toBe("2 3 4 5 6 7");
+    expect(folded(nine(8))).toBe("4 5 6 7 8 9");
+    expect(folded(nine(9))).toBe("4 5 6 7 8 9");
+    // Nor does one left open early on push it out of sight.
+    const late = many("next", "done", "done", "done", "done", "done", "active", "next", "next");
+    expect(folded(late)).toBe("4 5 6 7 8 9");
+  });
+
+  it("knows when nothing is left to do", () => {
+    expect(view(many("done", "failed", "dropped")).isOver).toBe(true);
+    expect(view(many("done", "next")).isOver).toBe(false);
+    expect(view(many("done", "active")).isOver).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 // From what bb knows to what the panel says. Pure functions of the time.
 // Lingering and coffee are from Claude Live Status (MIT, see
 // licenses/claude-live-status.txt).
-import type { Activity, Agent, Lead } from "../contract.js";
+import type { Activity, Agent, Lead, Plan, Step } from "../contract.js";
 import type { Mood } from "./figure.js";
 import { clock } from "./format.js";
 
@@ -137,6 +137,71 @@ export function agentView(agent: Agent, chat: ChatState, now: number): WorkerVie
   };
 }
 
+/** A list of steps shows this many until it is unfolded. */
+const MAX_ROWS = 6;
+
+export interface StepView {
+  title: string;
+  state: Step["state"];
+  /** The state in words. */
+  label: string;
+  /** The agents of a phase: "1 of 4 agents done". */
+  note: string | null;
+  /** How long it has gone on, or took; null when nobody knows. */
+  clock: string | null;
+}
+
+export interface PlanView {
+  done: number;
+  /** Nothing is under way or still to come. */
+  isOver: boolean;
+  rows: StepView[];
+  /** The rows to show at first. */
+  folded: StepView[];
+}
+
+const STEP_LABEL = {
+  done: "Done",
+  active: "Under way",
+  next: "Still to come",
+  failed: "Failed",
+  dropped: "Left out",
+} as const;
+
+/**
+ * `isRunning` when whoever follows the plan is at work, as far as anybody knows;
+ * `now` is null when nobody can know how long that has gone on.
+ */
+export function planView(plan: Plan, isRunning: boolean, now: number | null): PlanView {
+  const isAtIt = isRunning && !plan.isEarlier;
+  const rows = plan.steps.map(({ title, startedAt, endedAt, agents, ...step }): StepView => {
+    const state = step.state === "active" && !isAtIt ? "next" : step.state;
+    const until = state === "active" ? now : endedAt;
+    const { done, total } = agents ?? { done: 0, total: 0 };
+    return {
+      title,
+      state,
+      label: STEP_LABEL[state],
+      note:
+        total < 2 ? null : done < total ? `${done} of ${total} agents done` : `${total} agents`,
+      clock: startedAt !== null && until !== null ? clock(until - startedAt) : null,
+    };
+  });
+  const first = (wanted: Step["state"]) => rows.findIndex(({ state }) => state === wanted);
+  const current = first("active") >= 0 ? first("active") : first("next");
+  // With the step before it, but no emptier than need be.
+  const from = Math.max(
+    0,
+    Math.min(current < 0 ? Infinity : current - 1, rows.length - MAX_ROWS),
+  );
+  return {
+    done: rows.filter(({ state }) => state === "done").length,
+    isOver: current < 0,
+    rows,
+    folded: rows.slice(from, from + MAX_ROWS),
+  };
+}
+
 export interface Roster {
   /** At work, then whoever has just finished. */
   present: Agent[];
@@ -153,7 +218,7 @@ export function roster(
   chat: ChatState,
   now: number,
 ): Roster {
-  const isAlive = chat.isBusy || chat.isAsking || chat.backgroundCount > 0;
+  const isAlive = isAtWork(chat);
   const lost = isAlive
     ? []
     : running.map(

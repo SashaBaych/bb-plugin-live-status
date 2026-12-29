@@ -4,11 +4,12 @@ A side tab for every chat. Each agent is a small animated figure, dressed for th
 
 - **Usage limits.** Every account the chat can draw on, used or not: how much is used and when it resets.
 - **This chat.** The main agent and every subagent and workflow worker it launched, what each is doing now and for how long. Finished ones fold into a list with the first line of their answer.
-- **Other chats.** Your other chats at work. Those that wait for your answer come first, and a click opens the chat.
+- **What is still to come.** The phases of a running workflow and the steps an agent has set itself: which are done, which is under way, which are left, and how long each took.
+- **Other chats.** Your other chats at work and how many of their steps are done. Those that wait for your answer come first, and a click opens the chat.
 
 ## How it works
 
-The tab reads what bb already records. It writes to no chat, adds nothing to any prompt and contacts no outside service itself. While it is open, it asks bb for the usage limits once a minute, and bb may then fetch them anew from the provider.
+The tab reads what bb already records. It writes to no chat and contacts no outside service itself. It adds nothing to any prompt, unless you switch on **Ask Claude for step lists** in its settings: Claude Code's newer models keep no list of steps by default, and this gives new chats the tool for it and a short instruction. While it is open, it asks bb for the usage limits once a minute, and bb may then fetch them anew from the provider.
 
 It does not guess how long a task or a limit will last.
 

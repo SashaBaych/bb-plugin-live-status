@@ -13,6 +13,7 @@ import {
   type Glance,
   type Lead,
   type Outcome,
+  type Plan,
 } from "../contract.js";
 import {
   clip,
@@ -23,10 +24,18 @@ import {
   type ItemOf,
   type ThreadEvent,
 } from "./activity.js";
+import {
+  outcomeOf,
+  phasesOf,
+  StepList,
+  timesOf,
+  type WorkflowWorker,
+} from "./plan.js";
 
 /** The events a crew is built from; reading only these keeps reads small. */
 export const CREW_EVENTS = [
   "turn/started",
+  "turn/input/accepted",
   "turn/completed",
   "turn/mainRun/updated",
   "system/thread/interrupted",
@@ -39,24 +48,18 @@ export const CREW_EVENTS = [
 ] as const;
 
 type Task = ItemOf<"backgroundTask">;
-type WorkflowWorker = NonNullable<Task["workflow"]>["agents"][number];
 
 const MAX_TITLE = 200;
 
-/** How far along bb's items, tasks and workflow workers say they are. */
+/** How far along bb's items and tasks say they are. */
 const STATUS: Record<
-  | ItemOf<"delegation">["status"]
-  | Task["taskStatus"]
-  | WorkflowWorker["state"],
+  ItemOf<"delegation">["status"] | Task["taskStatus"],
   "running" | Outcome
 > = {
   pending: "running",
-  queued: "running",
   running: "running",
   paused: "running",
   completed: "done",
-  done: "done",
-  skipped: "done",
   failed: "failed",
   interrupted: "stopped",
   killed: "stopped",
@@ -130,6 +133,9 @@ interface Member {
   endedAt: number | null;
   outcome: Outcome | null;
   hands: Hands;
+  steps: StepList;
+  /** A workflow's, as last told. */
+  phases: Plan | null;
   report: string | null;
   /** It handed its result back itself, which nothing overrides. */
   hasHandedBack: boolean;
@@ -175,6 +181,7 @@ export class Crew {
     hands: new Hands(0),
   };
   private leadTurnId: string | null = null;
+  private readonly leadSteps = new StepList();
   private readonly members = new Map<string, Member>();
   /** By the call that launched or resumed them. */
   private readonly byCall = new Map<string, Member>();
@@ -197,6 +204,15 @@ export class Crew {
           hands: new Hands(at),
         };
         return;
+      case "turn/input/accepted": {
+        // A turn that no message begins takes up what came back meanwhile, and
+        // a message sent later into a turn begins none.
+        const isNewTurn = turnId === this.leadTurnId && at === this.lead.startedAt;
+        const isAtSteps =
+          this.leadSteps.isOpen && [...this.members.values()].some(isInBackground);
+        if (isNewTurn && !isAtSteps) this.leadSteps.nextTurn();
+        return;
+      }
       case "turn/completed":
         if (turnId === this.leadTurnId) this.endTurn(STATUS[data.status], at);
         return;
@@ -261,6 +277,10 @@ export class Crew {
 
     // What somebody unknown does is not what the chat's own agent does.
     if (!member && callId) return;
+    if (item.type === "planSteps") {
+      (member?.steps ?? this.leadSteps).update(item.steps, at);
+      return;
+    }
     const hands = member?.hands ?? this.lead.hands;
     if (item.type === "userMessage") return;
     if (item.type === "reasoning") {
@@ -304,6 +324,8 @@ export class Crew {
         endedAt: null,
         outcome: null,
         hands: new Hands(at),
+        steps: new StepList(),
+        phases: null,
         report: null,
         hasHandedBack: false,
         handbackDrafts: new Map(),
@@ -320,6 +342,7 @@ export class Crew {
     this.byCall.set(callId, member);
     member.startedAt = at;
     member.hands = new Hands(at);
+    member.steps.nextTurn();
     member.report = null;
     member.hasHandedBack = false;
   }
@@ -380,8 +403,9 @@ export class Crew {
       if (member.liveTasks.size === 0) settle(member, status, at);
     }
     if (!member.report && !isWorkflow) setReport(member, item.summary);
-    for (const worker of item.workflow?.agents ?? []) {
-      this.applyWorker(member, worker, at);
+    if (item.workflow) {
+      member.phases = phasesOf(item.workflow, member, at);
+      for (const worker of item.workflow.agents) this.applyWorker(member, worker, at);
     }
     if (!isWorkflow || member.outcome === null) return;
     // Workers that it cut short do not say so themselves.
@@ -396,8 +420,7 @@ export class Crew {
     // One that waits for its turn is not at work yet.
     if (worker.state === "queued") return;
     const id = `${workflow.id}:agent:${worker.index}`;
-    // Claude Code's clock and bb's differ a little; no worker comes first.
-    const startedAt = Math.max(worker.startedAt ?? at, workflow.startedAt);
+    const { startedAt, endedAt } = timesOf(worker, workflow.startedAt, at);
     const member = this.ensure(id, workflow, "subagent", worker.label, startedAt);
     member.title = worker.label;
     member.type = worker.agentType ?? member.type;
@@ -408,19 +431,12 @@ export class Crew {
         describeTool(lastToolName, lastToolSummary, lastProgressAt ?? at),
       );
     }
-    const status = STATUS[worker.state];
-    // One that a stopped workflow cut short is reported as failed, with no duration.
-    const isCutShort =
-      workflow.outcome === "stopped" && status === "failed" && worker.durationMs == null;
-    if (status === "running" || isCutShort) {
+    const outcome = outcomeOf(worker, workflow.outcome);
+    if (outcome === null) {
       run(member);
       return;
     }
-    const endedAt =
-      worker.durationMs == null
-        ? (worker.lastProgressAt ?? at)
-        : startedAt + worker.durationMs;
-    settle(member, status, endedAt);
+    settle(member, outcome, endedAt);
     setReport(member, worker.resultPreview ?? worker.error);
   }
 
@@ -456,7 +472,11 @@ export class Crew {
   }
 
   glance(): Glance {
-    return { lead: this.leadNow(), runningCount: this.countRunning() };
+    return {
+      lead: this.leadNow(),
+      progress: this.leadSteps.progress(),
+      runningCount: this.countRunning(),
+    };
   }
 
   chat(): Chat {
@@ -469,6 +489,7 @@ export class Crew {
       .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
     return {
       lead: this.leadNow(),
+      plan: this.leadSteps.now(),
       running: running.slice(0, MAX_RUNNING),
       runningCount: this.countRunning(),
       finished: finished.slice(0, MAX_FINISHED),
@@ -483,6 +504,7 @@ function isOver(status: string | null | undefined): boolean {
 
 function toAgent(member: Member): Agent {
   const { id, kind, type, startedAt, endedAt, outcome, report } = member;
+  const plan = kind === "workflow" ? member.phases : member.steps.now();
   return {
     id,
     kind,
@@ -493,6 +515,7 @@ function toAgent(member: Member): Agent {
     endedAt,
     outcome,
     activity: outcome === null ? member.hands.now() : null,
+    plan,
     report,
   };
 }

@@ -1,15 +1,12 @@
 // One figure with what it is doing beside it.
-import { memo, type ReactNode } from "react";
+import { memo } from "react";
 import { figureSvg, TILE, type Mood } from "./figure.js";
 import { useShade } from "./hooks.js";
 import { ROLE, type Role } from "./roles.js";
+import { AMBER, GREEN, RED, type Tone } from "./tones.js";
 import type { WorkerView } from "./view.js";
 
-const TONE: Partial<Record<Mood, readonly [string, string]>> = {
-  asking: ["#a36500", "#f2bc4b"],
-  done: ["#1b7f53", "#5fcb98"],
-  failed: ["#c03631", "#f58a84"],
-};
+const TONE: Partial<Record<Mood, Tone>> = { asking: AMBER, done: GREEN, failed: RED };
 
 // As a picture of its own, the figure keeps its styles out of bb's page.
 const Figure = memo(function Figure({
@@ -43,7 +40,7 @@ export function Worker({
   role: Role;
   view: WorkerView;
   title: string;
-  subtitle: ReactNode;
+  subtitle: string;
   isMoving: boolean;
 }) {
   const shade = useShade();
@@ -75,7 +72,7 @@ export function Worker({
             </span>
           )}
         </div>
-        <div className="truncate" style={{ color: accent }}>
+        <div className="truncate" style={{ color: accent }} title={subtitle}>
           {subtitle}
         </div>
         <div

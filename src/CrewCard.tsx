@@ -3,7 +3,8 @@ import { experimental_useRpcQuery } from "@get-bb/plugin-sdk/app";
 import { rpcContract, type Agent } from "../contract.js";
 import { Card, Note, ReadError, TextButton } from "./Card.js";
 import { ROLE, roleOf } from "./roles.js";
-import { agentView, leadView, roster, type ChatState } from "./view.js";
+import { Steps } from "./Steps.js";
+import { agentView, isAtWork, leadView, roster, type ChatState } from "./view.js";
 import { Worker } from "./Worker.js";
 
 function subtitleOf({ kind, title, type, parentTitle }: Agent): string {
@@ -73,6 +74,12 @@ export function CrewCard({
   const unseenFinished = data ? data.finishedCount - data.finished.length : 0;
   const finishedCount = finished.length + unseenFinished;
 
+  // Of a machine out of reach only what was last heard is known.
+  const stepsNow = chat.isOffline ? null : now;
+  // bb calls a chat active before its new turn is there to be read.
+  const isLeadRunning =
+    data?.lead.endedAt == null ? isAtWork(chat) : chat.backgroundCount > 0;
+
   const counts = [
     running > 0 && `${running + unseenRunning} at work`,
     finishedCount > 0 && `${finishedCount} finished`,
@@ -89,6 +96,15 @@ export function CrewCard({
               subtitle="Runs this chat"
               isMoving={isMoving}
             />
+            {data?.plan && (
+              <Steps
+                plan={data.plan}
+                noun="steps"
+                isRunning={isLeadRunning}
+                foldsWhenOver
+                now={stepsNow}
+              />
+            )}
           </li>
           {present.map((agent) => (
             <li key={agent.id}>
@@ -99,6 +115,14 @@ export function CrewCard({
                 subtitle={subtitleOf(agent)}
                 isMoving={isMoving}
               />
+              {agent.plan && (
+                <Steps
+                  plan={agent.plan}
+                  noun={agent.kind === "workflow" ? "phases" : "steps"}
+                  isRunning={agent.outcome === null}
+                  now={stepsNow}
+                />
+              )}
             </li>
           ))}
         </ul>

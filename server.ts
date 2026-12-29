@@ -1,6 +1,7 @@
 // Live Status backend: reads what bb records and measures. It never writes to a
-// chat, adds nothing to a prompt and contacts no outside service itself. Reading
-// events once and then only what is new is after Ideal Subagents (MIT, see
+// chat and contacts no outside service itself. Only for step lists, which the
+// user has to switch on, does it add to what an agent is told. Reading events
+// once and then only what is new is after Ideal Subagents (MIT, see
 // licenses/ideal-subagents.txt).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { chatTag, rpcContract, type Account } from "./contract.js";
@@ -11,6 +12,9 @@ import { readLimits, type LimitsQuery } from "./src/limits.js";
 const PAGE = 100;
 const MAX_CACHED_CHATS = 64;
 const LIMITS_FRESH_MS = 20_000;
+
+const STEP_LIST_INSTRUCTIONS =
+  "The user follows your work in a side panel beside this chat. It shows your to-do list: what is done, what you are at and what is still to come. For work of several steps, write the list with your to-do tool (TodoWrite) before you begin, and keep it current as you go. Word each item as a short step the user would recognise. Quick answers and single small changes need no list.";
 
 interface CachedCrew {
   crew: Crew;
@@ -124,6 +128,45 @@ export default async function plugin(bb: BbPluginApi) {
     accounts.catch(() => limits.delete(key));
     return accounts;
   }
+
+  const settings = bb.settings.define({
+    stepLists: {
+      type: "boolean",
+      label: "Ask Claude for step lists",
+      description:
+        "Claude Code's newer models keep no list of steps by themselves. This gives them the tool for it and a short instruction, so that the tab shows what is done and what is still to come. It uses a little more of the context. It works in chats that you start from then on.",
+      default: false,
+    },
+  });
+  let { stepLists: isAsking } = await settings.get();
+  settings.onChange(({ stepLists }) => {
+    isAsking = stepLists;
+  });
+
+  // Of Claude Code's two kinds of list this is the plainer one: a call tells the
+  // whole list, where the other takes one for each step and each change.
+  // https://code.claude.com/docs/en/tools-reference#task-tool-availability
+  bb.providers.experimental_contributeEnv("claude-code", () => {
+    const variable = (name: string, value: string) => ({
+      name,
+      value,
+      reason: "Live Status shows Claude's list of steps",
+      recordValue: true,
+    });
+    return isAsking
+      ? [
+          variable("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1"),
+          variable("CLAUDE_CODE_ENABLE_TASKS", "0"),
+        ]
+      : [];
+  });
+  bb.agents.configure(({ provider }) => ({
+    tools: [],
+    skills: [],
+    ...(isAsking && provider.id === "claude-code"
+      ? { instructions: STEP_LIST_INSTRUCTIONS }
+      : {}),
+  }));
 
   bb.rpc.register(rpcContract, {
     chat: async ({ threadId }) => (await crewOf(threadId)).chat(),

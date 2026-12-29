@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-live-status",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "keywords": [
     "bb-plugin",
@@ -26,7 +26,7 @@
   },
   "bb": {
     "name": "Live Status [Experimental]",
-    "description": "See which agents are at work, what each one is doing and how much of your usage limits is used, in a side tab.",
+    "description": "See which agents are at work, what is done and still to come, and how much of your usage limits is used, in a side tab.",
     "branding": {
       "icon": "Bot"
     },

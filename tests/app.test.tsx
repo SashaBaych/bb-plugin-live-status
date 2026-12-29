@@ -6,7 +6,7 @@ import {
 } from "@get-bb/plugin-sdk/testing/app";
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Account, Agent, Chat, Glance, Lead } from "../contract.js";
+import type { Account, Agent, Chat, Glance, Lead, Plan, Step } from "../contract.js";
 import { figureSvg } from "../src/figure.js";
 
 const NOW = Date.UTC(2026, 0, 5, 12);
@@ -37,15 +37,34 @@ const agent = (over: Partial<Agent>): Agent => ({
   endedAt: null,
   outcome: null,
   activity: { kind: "tool", label: "Reading file", detail: "parser.ts", since: NOW },
+  plan: null,
   report: null,
   ...over,
 });
 const chat = (over: Partial<Chat> = {}): Chat => ({
   lead: lead(),
+  plan: null,
   running: [],
   runningCount: 0,
   finished: [],
   finishedCount: 0,
+  ...over,
+});
+const plan = (states: Step["state"][], over: Partial<Plan> = {}): Plan => ({
+  steps: states.map((state, i) => ({
+    title: `Step ${i + 1}`,
+    state,
+    startedAt: state === "active" ? NOW - 2 * MIN : null,
+    endedAt: null,
+    agents: null,
+  })),
+  isEarlier: false,
+  ...over,
+});
+const glance = (over: Partial<Glance> = {}): Glance => ({
+  lead: lead(),
+  progress: null,
+  runningCount: 0,
   ...over,
 });
 const account = (over: Partial<Account> = {}): Account => ({
@@ -102,7 +121,7 @@ async function render({
       chat: () => (typeof crew === "function" ? crew() : crew),
       glances: ({ keys }: { keys: string[] }) =>
         Object.fromEntries(
-          keys.map((key) => [key, glances[key] ?? { lead: lead(), runningCount: 0 }]),
+          keys.map((key) => [key, glances[key] ?? glance()]),
         ),
       limits: () => ({
         accounts: typeof accounts === "function" ? accounts() : accounts,
@@ -170,6 +189,138 @@ it("lists finished agents on demand, with what they came back with", async () =>
   crew.getByText("and 60 earlier ones");
 });
 
+const listed = (within: ReturnType<typeof card>) =>
+  within.queryAllByRole("listitem").flatMap((item) => {
+    const mark = item.querySelector(":scope > [role=img]")?.getAttribute("aria-label");
+    return mark ? [`${mark}: ${item.textContent}`] : [];
+  });
+
+it("shows the steps the chat has set itself", async () => {
+  const slot = await render({ crew: chat({ plan: plan(["done", "active", "next"]) }) });
+  const crew = card(slot, "This chat");
+  await crew.findByText("1 of 3 steps done");
+  expect(listed(crew)).toEqual([
+    "Done: ✓Step 1",
+    "Under way: ●Step 22:00",
+    "Still to come: ○Step 3",
+  ]);
+  expect(crew.queryByRole("button")).toBeNull();
+});
+
+it("unfolds a long list of steps, and a finished one of a chat at rest", async () => {
+  const eight = plan(["done", "done", "done", "active", "next", "next", "next", "next"]);
+  const slot = await render({ crew: chat({ plan: eight }) });
+  const crew = card(slot, "This chat");
+  await crew.findByText("3 of 8 steps done");
+  expect(listed(crew)).toHaveLength(6);
+  fireEvent.click(crew.getByRole("button", { name: "Show all 8 steps" }));
+  expect(listed(crew)).toHaveLength(8);
+  fireEvent.click(crew.getByRole("button", { name: "Show fewer steps" }));
+  expect(listed(crew)).toHaveLength(6);
+  cleanup();
+
+  const resting = await render({
+    rows: [row("me", { status: "idle" })],
+    crew: chat({
+      lead: lead({ endedAt: NOW, outcome: "done", activity: null }),
+      plan: plan(["done", "done"]),
+    }),
+  });
+  const rest = card(resting, "This chat");
+  await rest.findByText("2 of 2 steps done");
+  expect(listed(rest)).toEqual([]);
+  fireEvent.click(rest.getByRole("button", { name: "Show all 2 steps" }));
+  expect(listed(rest)).toEqual(["Done: ✓Step 1", "Done: ✓Step 2"]);
+});
+
+it("says when the steps are from an earlier turn", async () => {
+  const slot = await render({
+    crew: chat({ plan: plan(["done", "active"], { isEarlier: true }) }),
+  });
+  const crew = card(slot, "This chat");
+  await crew.findByText("1 of 2 steps done, from earlier");
+  expect(listed(crew)).toEqual(["Done: ✓Step 1", "Still to come: ○Step 2"]);
+});
+
+it("shows a workflow's phases with it", async () => {
+  const phases = plan(["done", "active", "next"]);
+  phases.steps[1]!.agents = { done: 1, total: 4 };
+  const flow = agent({ id: "w", kind: "workflow", title: "review-change", plan: phases });
+  const slot = await render({ crew: chat({ running: [flow, agent({})], runningCount: 1 }) });
+  const crew = card(slot, "This chat");
+  await crew.findByText("1 of 3 phases done");
+  expect(listed(crew)[1]).toBe("Under way: ●Step 2 · 1 of 4 agents done2:00");
+});
+
+it("shows a subagent's own steps, which stand still when its machine is gone", async () => {
+  const running = [agent({ plan: plan(["active", "next"]) })];
+  const crew = chat({ plan: plan(["active"]), running, runningCount: 1 });
+  const slot = await render({ crew });
+  await card(slot, "This chat").findByText("0 of 2 steps done");
+  expect(listed(card(slot, "This chat"))).toEqual([
+    "Under way: ●Step 12:00",
+    "Under way: ●Step 12:00",
+    "Still to come: ○Step 2",
+  ]);
+  cleanup();
+  const offline = await render({ rows: [row("me", { runtimeStatus: "waiting-for-host" })], crew });
+  await card(offline, "This chat").findByText("0 of 2 steps done");
+  expect(listed(card(offline, "This chat"))).toEqual([
+    "Under way: ●Step 1",
+    "Under way: ●Step 1",
+    "Still to come: ○Step 2",
+  ]);
+});
+
+it("does not count the hours a chat rested as work on a step", async () => {
+  const resting = chat({
+    lead: lead({ endedAt: NOW - 100 * MIN, outcome: "done", activity: null }),
+    plan: plan(["active"]),
+  });
+  // bb calls the chat active before the new turn is there to be read.
+  const begins = await render({ crew: resting });
+  await card(begins, "This chat").findByText("0 of 1 steps done");
+  expect(listed(card(begins, "This chat"))).toEqual(["Still to come: ○Step 1"]);
+  cleanup();
+  const waits = await render({
+    rows: [row("me", { status: "idle", activity: { workflows: 1, backgroundAgents: 0 } })],
+    crew: resting,
+  });
+  await card(waits, "This chat").findByText("0 of 1 steps done");
+  expect(listed(card(waits, "This chat"))).toEqual(["Under way: ●Step 12:00"]);
+});
+
+it("leaves the phases of a workflow that has just ended in sight", async () => {
+  const flow = agent({
+    kind: "workflow",
+    plan: plan(["done", "failed"]),
+    endedAt: NOW,
+    outcome: "done",
+    activity: null,
+  });
+  const slot = await render({ crew: chat({ finished: [flow], finishedCount: 1 }) });
+  const crew = card(slot, "This chat");
+  await crew.findByText("1 of 2 phases done");
+  expect(listed(crew)).toEqual(["Done: ✓Step 1", "Failed: ✗Step 2"]);
+});
+
+it("does not say that a step goes on once its agent is done", async () => {
+  // It forgot to tick it off.
+  const done = agent({ plan: plan(["active"]), endedAt: NOW, outcome: "done", activity: null });
+  const slot = await render({ crew: chat({ finished: [done], finishedCount: 1 }) });
+  const crew = card(slot, "This chat");
+  await crew.findByText("0 of 1 steps done");
+  expect(listed(crew)).toEqual(["Still to come: ○Step 1"]);
+});
+
+it("tells how far another chat is", async () => {
+  const slot = await render({
+    rows: [row("me"), row("other")],
+    glances: { other: glance({ progress: { done: 2, total: 5 }, runningCount: 1 }) },
+  });
+  await card(slot, "Other chats").findByText("2 of 5 steps done · 1 more at work · scratch");
+});
+
 it("shows the other chats at work, whoever needs an answer first", async () => {
   const slot = await render({
     rows: [
@@ -186,7 +337,9 @@ it("shows the other chats at work, whoever needs an answer first", async () => {
         experimental_statusChangedAt: 2,
       }),
     ],
-    glances: { far: { lead: lead({ endedAt: NOW, activity: null }), runningCount: 3 } },
+    glances: {
+      far: glance({ lead: lead({ endedAt: NOW, activity: null }), runningCount: 3 }),
+    },
   });
   const others = card(slot, "Other chats");
   await others.findByText("Waiting for 3 agents");
@@ -293,7 +446,7 @@ it("looks at the limits again every minute", async () => {
 });
 
 it("follows another chat as it moves on", async () => {
-  const glances = { other: { lead: lead(), runningCount: 0 } };
+  const glances = { other: glance() };
   const slot = await render({ rows: [row("me"), row("other")], glances });
   const others = card(slot, "Other chats");
   await others.findByText("Running command");

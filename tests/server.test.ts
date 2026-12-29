@@ -1,4 +1,8 @@
-import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import {
+  createFakePluginHost,
+  makePluginAgentConfigurationContext,
+  makeThreadResponse,
+} from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, Chat, Glance } from "../contract.js";
 import plugin from "../server.js";
@@ -69,6 +73,7 @@ async function start({
   const { behavior, inspection } = harness;
   return {
     inspection,
+    behavior,
     chat: (threadId: string) =>
       behavior.callRpc("chat", { threadId }) as Promise<Chat>,
     glances: (...keys: string[]) =>
@@ -221,6 +226,55 @@ describe("a chat", () => {
   });
 });
 
+describe("step lists", () => {
+  /** What a chat's session gets when it starts. */
+  async function gets(
+    app: Awaited<ReturnType<typeof start>>,
+    providerId = "claude-code",
+  ) {
+    const env = await app.behavior.resolveProviderEnv(providerId, {
+      threadId: "thr_1",
+      projectId: "proj_1",
+      hostId: "host_1",
+    } as never);
+    const { tools, skills, instructions } = await app.behavior.resolveAgentConfiguration(
+      makePluginAgentConfigurationContext({ provider: { id: providerId } }),
+    );
+    expect([tools, skills]).toEqual([[], []]);
+    return {
+      env: Object.fromEntries(env.map((entry) => ["name" in entry ? entry.name : "?", "value" in entry ? entry.value : "?"])),
+      instructions,
+    };
+  }
+  const nothing = { env: {}, instructions: null };
+
+  it("are not asked for unless the user wants them", async () => {
+    const app = await start({});
+    expect(await gets(app)).toEqual(nothing);
+  });
+
+  it("come from Claude's own tool, once switched on and until switched off", async () => {
+    const app = await start({});
+    await app.behavior.setSettings({ stepLists: true });
+    const { env, instructions } = await gets(app);
+    // The names are Claude Code's: https://code.claude.com/docs/en/env-vars
+    expect(env).toEqual({
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
+      CLAUDE_CODE_ENABLE_TASKS: "0",
+    });
+    expect(instructions).toContain("TodoWrite");
+    await app.behavior.setSettings({ stepLists: false });
+    expect(await gets(app)).toEqual(nothing);
+  });
+
+  it("are not asked of other providers", async () => {
+    const app = await start({});
+    await app.behavior.setSettings({ stepLists: true });
+    // Codex keeps a plan by itself.
+    expect(await gets(app, "codex")).toEqual(nothing);
+  });
+});
+
 describe("glances", () => {
   it("still show the other chats when one cannot be read", async () => {
     const log = recorder();
@@ -230,6 +284,7 @@ describe("glances", () => {
     expect(glances.thr_1?.lead.startedAt).toBe(at(0));
     expect(glances.thr_gone).toEqual({
       lead: { startedAt: null, endedAt: null, outcome: null, activity: null },
+      progress: null,
       runningCount: 0,
     });
   });

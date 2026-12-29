@@ -75,11 +75,14 @@ export function OthersCard({
           {shown.map(({ thread, chat }) => {
             const glance = data?.[thread.id];
             const agents = glance?.runningCount ?? 0;
+            const progress = glance?.progress;
             const project = projects.find(({ id }) => id === thread.projectId);
-            const where = [
+            // What changes comes first: a narrow panel cuts off the rest.
+            const about = [
+              progress ? `${progress.done} of ${progress.total} steps done` : null,
+              agents > 0 && chat.isBusy ? `${agents} more at work` : null,
               project && !project.isPersonal ? project.name : null,
               thread.host && thread.host.id !== hostId ? thread.host.name : null,
-              agents > 0 && chat.isBusy ? `${agents} more at work` : null,
             ].filter(Boolean);
             return (
               <li key={thread.id}>
@@ -96,7 +99,7 @@ export function OthersCard({
                     role={roleOf(thread.displayTitle, null)}
                     view={leadView(glance?.lead ?? null, chat, agents, now)}
                     title={thread.displayTitle}
-                    subtitle={where.join(" · ") || "Chat"}
+                    subtitle={about.join(" · ") || "Chat"}
                     isMoving={isMoving}
                   />
                 </a>

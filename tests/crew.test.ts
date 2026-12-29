@@ -204,6 +204,7 @@ describe("subagents", () => {
         detail: "parser.ts",
         since: at(2),
       },
+      plan: null,
       report: null,
     });
     // Its file is not what the chat's own agent is at: that one waits.

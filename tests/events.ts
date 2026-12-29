@@ -29,6 +29,14 @@ export function recorder(threadId = "thr_1") {
   };
   return {
     events,
+    /** A turn that a message began; others begin when something comes back. */
+    turnAsked: (when: number) => {
+      add("turn/started", { providerThreadId: "p" }, when);
+      add("turn/input/accepted", { providerThreadId: "p", clientRequestId: "c" }, when);
+    },
+    /** A message sent into the turn that runs. */
+    messageAdded: (when: number) =>
+      add("turn/input/accepted", { providerThreadId: "p", clientRequestId: "d" }, when),
     /** `by` is the call that launched a subagent with a turn of its own. */
     turnStarted: (when: number, turnId?: string, by?: string) =>
       add("turn/started", { providerThreadId: "p", ...parent(by) }, when, turnId),
@@ -181,6 +189,7 @@ export const task = (
     by,
     summary,
     agents,
+    phases = [],
   }: {
     taskType?: string;
     description?: string;
@@ -188,6 +197,8 @@ export const task = (
     by?: string;
     summary?: string;
     agents?: object[];
+    /** Titles, numbered from 1 as Claude Code does it. */
+    phases?: string[];
   } = {},
 ): ItemOf<"backgroundTask"> =>
   ({
@@ -201,6 +212,32 @@ export const task = (
     skipTranscript: false,
     foreground: false,
     ...(summary ? { summary } : {}),
-    ...(agents ? { workflow: { phases: [], agents } } : {}),
+    ...(agents
+      ? {
+          workflow: {
+            phases: phases.map((title, i) => ({ index: i + 1, title })),
+            agents,
+          },
+        }
+      : {}),
     ...parent(by),
   }) as unknown as ItemOf<"backgroundTask">;
+
+const STEP = { "✓": "completed", "●": "active", "○": "pending", "✗": "failed" };
+
+/** A list of steps as an agent tells it: "✓ Read the code". */
+export const planSteps = (
+  id: string,
+  steps: readonly string[],
+  { by }: { by?: string } = {},
+): EventItem =>
+  ({
+    type: "planSteps",
+    id,
+    steps: steps.map((line) => ({
+      step: line.slice(2),
+      status: STEP[line[0] as keyof typeof STEP],
+    })),
+    status: "completed",
+    ...parent(by),
+  }) as unknown as EventItem;

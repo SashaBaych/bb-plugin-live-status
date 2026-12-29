@@ -1,0 +1,66 @@
+{
+  "name": "bb-plugin-live-status",
+  "version": "0.1.0",
+  "private": true,
+  "keywords": [
+    "bb-plugin",
+    "subagents",
+    "workflows",
+    "usage-limits",
+    "side-panel",
+    "claude-code"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SashaBaych/bb-plugin-live-status.git"
+  },
+  "type": "module",
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.343"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "bb": {
+    "name": "Live Status [Experimental]",
+    "description": "See which agents are at work, what each one is doing and how much of your usage limits is used, in a side tab.",
+    "branding": {
+      "icon": "Bot"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "skills": []
+  },
+  "bbMarketplace": {
+    "category": "agents-and-providers",
+    "secondaryCategories": [
+      "token-usage-and-limits"
+    ],
+    "screenshots": [
+      "./screenshots/dark.webp",
+      "./screenshots/light.webp"
+    ]
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.343",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "better-sqlite3": "^13.0.3",
+    "cron-parser": "^5.5.0",
+    "hono": "^4.11.9",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.7.0",
+    "vitest": "^5.1.2"
+  }
+}
